@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teks ke suara</title>
+<style>
+  :root{
+    --bg:#fcfbf8; --fg:#0e1217; --muted:#677079; --card:#f3f1ea;
+    --input:#fff; --border:#e2e0d8; --primary:#125da3; --err:#c02626;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#0e1217; --fg:#f7f5ed; --muted:#8a949c; --card:#18212b;
+           --input:#111922; --border:#2a3540; --primary:#4898e6; --err:#f87171; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:32px 20px;background:var(--bg);color:var(--fg);
+       font:14px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+  main{max-width:680px;margin:0 auto}
+  h1{margin:0 0 4px;font-size:20px;font-weight:500}
+  .sub{margin:0 0 20px;color:var(--muted);font-size:13px}
+  label{display:block;margin:16px 0 6px;font-size:11.5px;color:var(--muted)}
+  input,select,textarea{width:100%;padding:9px 11px;font:inherit;color:var(--fg);
+    background:var(--input);border:1px solid var(--border);border-radius:8px}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--primary)}
+  textarea{min-height:140px;resize:vertical}
+  .row{display:flex;gap:8px;margin-top:10px}
+  .row input{flex:1}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  button{padding:9px 16px;font:inherit;font-weight:500;border-radius:8px;
+    border:1px solid transparent;cursor:pointer;white-space:nowrap}
+  .primary{background:var(--primary);color:#fff}
+  .ghost{background:var(--card);color:var(--fg);border-color:var(--border)}
+  button:disabled{opacity:.5;cursor:default}
+  .hint{margin:5px 0 0;font-size:11.5px;color:var(--muted)}
+  #status{margin:14px 0 0;font-size:13px;min-height:18px;color:var(--muted)}
+  #status.err{color:var(--err)}
+  #out{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  #out[hidden]{display:none}
+  audio{flex:1;min-width:250px}
+  a.ghost{text-decoration:none;padding:9px 16px;border-radius:8px;font-size:13.5px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Teks ke suara</h1>
+  <p class="sub">Gemini TTS. API key hanya disimpan di localStorage browser ini.</p>
+
+  <label for="key">API key</label>
+  <div class="row">
+    <input id="key" type="password" placeholder="AIza..." autocomplete="off">
+    <button id="save" class="ghost">Simpan</button>
+    <button id="clear" class="ghost">Hapus</button>
+  </div>
+  <p class="hint" id="keyState">Belum ada kunci tersimpan.</p>
+
+  <div class="cols">
+    <div>
+      <label for="model">Model</label>
+      <select id="model">
+        <option value="gemini-3.8-flash-tts">3.8 Flash TTS — kualitas terbaik</option>
+        <option value="gemini-3.8-flash-lite-tts">3.8 Flash-Lite TTS — cepat</option>
+      </select>
+    </div>
+    <div>
+      <label for="voice">Suara</label>
+      <select id="voice"></select>
+    </div>
+  </div>
+
+  <label for="style">Gaya (opsional)</label>
+  <input id="style" placeholder="tenang dan ramah, seperti membacakan buku">
+
+  <label for="text">Teks</label>
+  <textarea id="text" placeholder="Teks di sini. Pakai <short pause> untuk jeda."></textarea>
+  <p class="hint"><span id="count">0</span> karakter</p>
+
+  <div class="row">
+    <button id="go" class="primary">Buat suara</button>
+    <button id="stop" class="ghost" disabled>Hentikan</button>
+  </div>
+
+  <p id="status"></p>
+  <div id="out" hidden>
+    <audio id="audio" controls></audio>
+    <a id="dl" class="ghost" download="tts.wav">Unduh</a>
+  </div>
+</main>
+
+<script>
+const VOICES = [
+  ["Zephyr","cerah"],["Puck","bersemangat"],["Charon","informatif"],["Kore","tegas"],
+  ["Fenrir","heboh"],["Leda","muda"],["Orus","tegas"],["Aoede","santai"],
+  ["Callirrhoe","riang"],["Autonoe","cerah"],["Enceladus","berbisik"],["Iapetus","jelas"],
+  ["Umbriel","riang"],["Algieba","halus"],["Despina","halus"],["Erinome","jelas"],
+  ["Algenib","serak"],["Rasalgethi","informatif"],["Laomedeia","bersemangat"],["Achernar","lembut"],
+  ["Alnilam","tegas"],["Schedar","datar"],["Gacrux","dewasa"],["Pulcherrima","lugas"],
+  ["Achird","ramah"],["Zubenelgenubi","santai"],["Vindemiatrix","lembut"],["Sadachbia","hidup"],
+  ["Sadaltager","berwawasan"],["Sulafat","hangat"]
+];
+const $ = id => document.getElementById(id);
+
+VOICES.forEach(([n,d]) => $("voice").add(new Option(`${n} — ${d}`, n)));
+$("voice").value = "Kore";
+
+const saved = localStorage.getItem("gkey") || "";
+$("key").value = saved;
+paint();
+function paint(){
+  $("keyState").textContent = localStorage.getItem("gkey")
+    ? "Kunci tersimpan di browser ini." : "Belum ada kunci tersimpan.";
+}
+$("save").onclick = () => {
+  const k = $("key").value.trim();
+  if (!k) return;
+  localStorage.setItem("gkey", k); paint(); say("Kunci disimpan.");
+};
+$("clear").onclick = () => {
+  localStorage.removeItem("gkey"); $("key").value = ""; paint(); say("Kunci dihapus.");
+};
+$("text").oninput = () => $("count").textContent = $("text").value.length;
+$("stop").onclick = () => { $("audio").pause(); $("audio").currentTime = 0; };
+function say(m, err){ $("status").textContent = m; $("status").className = err ? "err" : ""; }
+
+function b64ToBytes(b64){
+  const bin = atob(b64), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function pcmToWav(pcm, rate){
+  const len = pcm.length, buf = new ArrayBuffer(44 + len), v = new DataView(buf);
+  const s = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  s(0,"RIFF"); v.setUint32(4,36+len,true); s(8,"WAVE"); s(12,"fmt ");
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true); v.setUint16(32,2,true);
+  v.setUint16(34,16,true); s(36,"data"); v.setUint32(40,len,true);
+  new Uint8Array(buf,44).set(pcm);
+  return new Blob([buf], { type:"audio/wav" });
+}
+
+$("go").onclick = async () => {
+  const key = ($("key").value || localStorage.getItem("gkey") || "").trim();
+  const text = $("text").value.trim();
+  const style = $("style").value.trim();
+  const voice = $("voice").value;
+  const model = $("model").value;
+
+  if (!key) return say("Isi API key dulu.", true);
+  if (!text) return say("Teksnya masih kosong.", true);
+
+  const part = { text };
+  if (style) part.speechMetadata = { style };
+
+  $("go").disabled = true; $("stop").disabled = true; $("out").hidden = true;
+  say("Menghasilkan audio...");
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}` +
+      `:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [part] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }
+          }
+        })
+      }
+    );
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || "HTTP " + res.status);
+
+    const parts = json.candidates?.[0]?.content?.parts || [];
+    const inline = parts.map(p => p.inlineData || p.inline_data).find(Boolean);
+    if (!inline?.data) throw new Error("Respons tidak berisi audio. Cek model dan suara.");
+
+    const bytes = b64ToBytes(inline.data);
+    const mime = (inline.mimeType || inline.mime_type || "audio/wav").toLowerCase();
+    const blob = /l16|pcm|raw/.test(mime)
+      ? pcmToWav(bytes, 24000)
+      : new Blob([bytes], { type: mime });
+
+    const url = URL.createObjectURL(blob);
+    $("audio").src = url;
+    $("audio").play();
+    $("dl").href = url;
+    $("dl").download = `tts-${voice.toLowerCase()}.wav`;
+    $("out").hidden = false;
+    $("stop").disabled = false;
+    say(`Selesai. ${Math.round(blob.size / 1024)} KB.`);
+  } catch (e) {
+    say("Gagal: " + e.message, true);
+  } finally {
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
